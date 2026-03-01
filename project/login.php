@@ -23,9 +23,26 @@ if(mysqli_num_rows($check_table) == 0) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
 }
 
+// Fixed admin credentials
+define('FIXED_ADMIN_EMAIL', 'admin@bookly.com');
+define('FIXED_ADMIN_PASSWORD', 'admin123');
+define('FIXED_ADMIN_NAME', 'Administrator');
+
 if(isset($_POST['submit'])){
     $email = mysqli_real_escape_string($conn, $_POST['email']);
     $pass = mysqli_real_escape_string($conn, md5($_POST['password']));
+    
+    // Check for fixed admin login first
+    if($email === FIXED_ADMIN_EMAIL && $_POST['password'] === FIXED_ADMIN_PASSWORD) {
+        $_SESSION['admin_name'] = FIXED_ADMIN_NAME;
+        $_SESSION['admin_email'] = FIXED_ADMIN_EMAIL;
+        $_SESSION['admin_id'] = '999999'; // Special ID for fixed admin
+        $_SESSION['is_fixed_admin'] = true;
+        header('location:admin_page.php');
+        exit();
+    }
+    
+    // Regular database login
     $select_users = mysqli_query($conn, "SELECT * FROM `users` WHERE email = '$email' AND password = '$pass'") or die('query failed');
 
     if(mysqli_num_rows($select_users) > 0){
@@ -48,18 +65,24 @@ if(isset($_POST['submit'])){
 
 if(isset($_POST['reset_request'])){
     $email = mysqli_real_escape_string($conn, $_POST['email']);
-    $user_query = mysqli_query($conn, "SELECT * FROM `users` WHERE email = '$email'");
-    if(mysqli_num_rows($user_query) > 0){
-        $user = mysqli_fetch_assoc($user_query);
-        $token = generateToken();
-        $expiry = date("Y-m-d H:i:s", time() + 3600);
-        $column_check = mysqli_query($conn, "SHOW COLUMNS FROM `password_resets` LIKE 'expires_at'");
-        $column_name = (mysqli_num_rows($column_check) > 0) ? 'expires_at' : 'expires';
-        mysqli_query($conn, "INSERT INTO `password_resets` (user_id, token, $column_name) VALUES ('{$user['id']}', '$token', '$expiry')") or die(mysqli_error($conn));
-        $reset_link = sendResetEmail($email, $token);
-        $message[] = "Password reset link (simulated): $reset_link";
+    
+    // Don't allow password reset for fixed admin
+    if($email === FIXED_ADMIN_EMAIL) {
+        $message[] = "Password reset is not available for admin account.";
     } else {
-        $message[] = "If this email exists, a reset link has been sent.";
+        $user_query = mysqli_query($conn, "SELECT * FROM `users` WHERE email = '$email'");
+        if(mysqli_num_rows($user_query) > 0){
+            $user = mysqli_fetch_assoc($user_query);
+            $token = generateToken();
+            $expiry = date("Y-m-d H:i:s", time() + 3600);
+            $column_check = mysqli_query($conn, "SHOW COLUMNS FROM `password_resets` LIKE 'expires_at'");
+            $column_name = (mysqli_num_rows($column_check) > 0) ? 'expires_at' : 'expires';
+            mysqli_query($conn, "INSERT INTO `password_resets` (user_id, token, $column_name) VALUES ('{$user['id']}', '$token', '$expiry')") or die(mysqli_error($conn));
+            $reset_link = sendResetEmail($email, $token);
+            $message[] = "Password reset link (simulated): $reset_link";
+        } else {
+            $message[] = "If this email exists, a reset link has been sent.";
+        }
     }
 }
 
@@ -67,12 +90,14 @@ if(isset($_POST['reset_password'])){
     $token = mysqli_real_escape_string($conn, $_POST['token']);
     $new_password = mysqli_real_escape_string($conn, md5($_POST['new_password']));
     $confirm_password = mysqli_real_escape_string($conn, md5($_POST['confirm_password']));
+    
     if($new_password !== $confirm_password){
         $message[] = "Passwords don't match!";
     } else {
         $column_check = mysqli_query($conn, "SHOW COLUMNS FROM `password_resets` LIKE 'expires_at'");
         $column_name = (mysqli_num_rows($column_check) > 0) ? 'expires_at' : 'expires';
         $reset_query = mysqli_query($conn, "SELECT * FROM `password_resets` WHERE token = '$token' AND $column_name > NOW()");
+        
         if(mysqli_num_rows($reset_query) > 0){
             $reset_data = mysqli_fetch_assoc($reset_query);
             mysqli_query($conn, "UPDATE `users` SET password = '$new_password' WHERE id = '{$reset_data['user_id']}'");
@@ -164,6 +189,19 @@ if(isset($_POST['reset_password'])){
       display: inline-block;
       margin-top: 12px;
     }
+    .admin-hint {
+      background: #f0f0f0;
+      border-left: 4px solid #6c5ce7;
+      padding: 10px;
+      margin: 15px 0;
+      border-radius: 4px;
+      font-size: 14px;
+      color: #333;
+      text-align: left;
+    }
+    .admin-hint strong {
+      color: #6c5ce7;
+    }
     .reset-form {
       display: none;
     }
@@ -186,29 +224,6 @@ if(isset($_POST['reset_password'])){
       from { transform: translateX(100%); opacity: 0; }
       to { transform: translateX(0); opacity: 1; }
     }
-    .fire-frame {
-      position: absolute;
-      top: -15px;
-      left: -15px;
-      right: -15px;
-      bottom: -15px;
-      border-radius: 30px;
-      pointer-events: none;
-      z-index: 0;
-    }
-    /* .fire-frame::before {
-      content: '';
-      position: absolute;
-      top: 0; left: 0; right: 0; bottom: 0;
-      background: url('https://media.giphy.com/media/IThjAlJnD9WNO/giphy.gif') no-repeat center center/cover;
-      opacity: 0.4;
-      border-radius: 30px;
-      animation: pulse 3s ease-in-out infinite;
-    } */
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 0.4; }
-      50% { transform: scale(1.02); opacity: 0.6; }
-    }
   </style>
 </head>
 <body>
@@ -220,7 +235,6 @@ if(isset($_POST['reset_password'])){
 <?php }} ?>
 
 <div class="form-container">
-  <div class="fire-frame"></div>
   <?php if(isset($_GET['token'])): ?>
     <form action="" method="post" class="show-reset">
       <h3>Reset Password</h3>
@@ -233,6 +247,12 @@ if(isset($_POST['reset_password'])){
   <?php else: ?>
     <form action="" method="post" id="loginForm">
       <h3>Welcome to Bookly</h3>
+      
+      <!-- Admin login hint -->
+      <!-- <div class="admin-hint">
+        <strong>Admin Login:</strong> admin@bookly.com / admin123
+      </div> -->
+      
       <input type="email" name="email" placeholder="Enter your email" required class="box">
       <input type="password" name="password" placeholder="Enter your password" required class="box">
       <a href="#" onclick="showResetForm()">Forgot Password?</a>
@@ -242,6 +262,12 @@ if(isset($_POST['reset_password'])){
 
     <form action="" method="post" id="resetForm" class="reset-form">
       <h3>Reset Password</h3>
+      
+      <!-- Note about admin account -->
+      <div class="admin-hint" style="border-left-color: #fd79a8;">
+        <strong>Note:</strong> Password reset is not available for admin account.
+      </div>
+      
       <input type="email" name="email" placeholder="Enter your email" required class="box">
       <input type="submit" name="reset_request" value="Send Reset Link" class="btn">
       <p><a href="#" onclick="showLoginForm()">Back to Login</a></p>
